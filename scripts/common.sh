@@ -102,6 +102,10 @@ check_python() {
 	}
 
 	if "$PYTHON_BIN" -c 'import sys; raise SystemExit(0 if sys.version_info[:2] >= (3, 11) and sys.version_info[:2] <= (3, 13) else 1)' >/dev/null 2>&1; then
+		# Git Bash yields /c/... paths without .exe; uv is a native Windows binary and needs C:\...\python.exe.
+		case "$(uname -s)" in
+		MINGW* | MSYS* | CYGWIN*) PYTHON_BIN="$("$PYTHON_BIN" -c 'import sys; print(sys.executable)')" ;;
+		esac
 		CHECK_MESSAGE="Python $PYTHON_VERSION_STRING found ($PYTHON_BIN)"
 		return 0
 	fi
