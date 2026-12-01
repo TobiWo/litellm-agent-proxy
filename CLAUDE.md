@@ -1,87 +1,57 @@
 # CLAUDE.md
 
-Project docs live in [README.md](README.md) — setup, running, agent config, guardrails,
-known limitations. Read it before making changes; do not duplicate its content here.
+Setup, running, agent config, guardrails, limitations: [README.md](README.md). Read it
+before changing anything; don't duplicate it here. There is no automated test suite.
 
 ## Shell scripts (`setup.sh`, `scripts/*.sh`)
 
-Must stay Bash 3.2 compatible (macOS default ships 3.2), in addition to Linux/WSL2.
-No associative arrays, no `readlink -f` / `realpath`, no `sed -i`, no other GNU-only
-or Bash-4+ constructs. `scripts/common.sh` is sourced by callers, not executed directly.
+- Must run on Bash 3.2 (macOS default), Linux/WSL2 and Git Bash on Windows: no associative
+  arrays, `readlink -f`, `realpath`, `sed -i`, or other GNU-only / Bash-4+ constructs.
+- `scripts/common.sh` is a sourced library: no shebang, no executable bit (pre-commit flags
+  a mismatch). Keep `# shellcheck shell=bash`; without it shellcheck reports SC2148 and
+  skips the bash-only constructs (`${!key+x}`, `${line%$'\r'}`).
 
-`common.sh` therefore has **no shebang and no executable bit** — it is a library, and
-pre-commit flags the mismatch. It carries `# shellcheck shell=bash` instead: without
-it shellcheck reports SC2148 and, not knowing the dialect, silently skips the
-bash-only constructs in the file (`${!key+x}`, `${line%$'\r'}`). Do not "restore" the
-shebang.
+## Python helpers (`scripts/*.py`)
 
-## Config helpers (`scripts/configure-*.py`)
-
-`configure-claude.py` and `configure-codex.py` own all writes to `~/.claude/settings.json`
-and `~/.codex/config.toml` respectively. They are exempt from the Bash 3.2 rule but bound
-by the Python 3.11+ floor that `common.sh:check_python` enforces — `configure-codex.py`
-needs `tomllib`, which entered the stdlib in 3.11. Do not relax that floor.
-
-`configure-claude.py` is the single JSON writer in this repo; `set-max-context.sh` is a
-thin wrapper around it. Do not reintroduce a second implementation (the `jq` version it
-replaced drifted from the `setup.sh` one).
-
-`configure-codex.py` parses TOML with `tomllib` to decide what to change, then applies
-targeted line edits while tracking the current `[table]` header. This is deliberate:
-the stdlib has no TOML writer, a `tomli_w` round-trip would destroy the user's comments
-and ordering, and `sed` cannot tell a top-level `model_provider =` from one inside an
-unrelated table. Every edit is re-parsed before it replaces the original — keep that
-guard. Do not swap in a line-oriented or full-rewrite approach.
-
-`update-codex-catalog.py` regenerates `codex/codex-model-catalog.json`. The bundled
-catalog (`codex debug models --bundled`) is the single source of truth for which models
-exist: an entry is emitted only when the model is both a `mode: responses` alias in
-`litellm-config.yaml` and present in the bundle. Copilot supplies the limits —
-`context_window` is `max_prompt_tokens` (the prompt budget), **not**
-`max_context_window_tokens` (which includes output headroom). Do not "fix" that to the
-larger number. A model Codex stops bundling is dropped and reported, by design.
+- Python 3.11+ floor (enforced by `common.sh:check_python`); `configure-codex.py` needs
+  `tomllib`. Don't lower it.
+- `configure-claude.py` is the only writer of `~/.claude/settings.json`;
+  `set-max-context.sh` wraps it. Don't add a second implementation (a `jq` copy drifted).
+- `configure-codex.py` is the only writer of `~/.codex/config.toml`: parse with `tomllib`,
+  apply targeted line edits tracking the current `[table]`, re-parse every edit before
+  replacing the file. Keep this: the stdlib has no TOML writer, `tomli_w` loses comments
+  and order, `sed` can't tell tables apart.
+- `update-codex-catalog.py` writes `codex/codex-model-catalog.json`. A model is emitted only
+  if it is a `mode: responses` alias in `litellm-config.yaml` and in
+  `codex debug models --bundled`; models Codex stops bundling are dropped and reported.
+  `context_window` = Copilot `max_prompt_tokens`, deliberately not
+  `max_context_window_tokens` (that includes output headroom).
 
 ## Guardrails (`litellm-config.yaml`)
 
-`hooks/responses_tools.py` is load-bearing for Codex. LiteLLM's guardrail layer
-round-trips `/responses` tools through chat-completions format and writes the result
-back, which flattens `namespace` tools (MCP) and turns `custom` tools (`apply_patch`,
-code-mode `exec`) into `function`. GitHub Copilot handles both natively; the damage is
-LiteLLM's. The hook snapshots tools in `async_pre_call_hook` and restores them in
-`async_pre_call_deployment_hook`. Do not remove it while guardrails are `default_on`, and
-do not reintroduce the old workarounds (stripping `tool_mode` from the catalog,
-disabling `[features.code_mode]`) — they only masked this.
-
-`litellm-config.yaml` is yamllint-clean, so its values are double-quoted. Anything that
-parses it textually — `configure-codex.py:responses_models()`, the model-list `sed` in
-`setup.sh` — must accept **both** quoted and bare values. Quoting the file once already
-broke Codex setup silently (`no models with 'mode: responses' found`) because the
-patterns only matched bare values. Test any change to those patterns against both forms.
-
-The `secret-filter` guardrail deliberately does NOT use LiteLLM's built-in
-`hide-secrets` guardrail — see the README's "Secret guardrail" section for why
-(entropy-based detection flags ordinary code/prose and its sequential `str.replace`
-can let real secrets through while mangling surrounding text). Don't suggest
-switching back to it. New secret patterns need a stable prefix/format; entropy-only
-detection is not viable here.
-
-After editing `litellm-config.yaml`, verify guardrails with the `curl` checks in the
-README (PII guardrail and secret guardrail sections) — there is no automated test
-suite in this repo.
+- `hooks/responses_tools.py` is required while guardrails are `default_on`. LiteLLM's
+  guardrail layer round-trips `/responses` tools through chat-completions format,
+  flattening `namespace` (MCP) tools and turning `custom` tools (`apply_patch`, code-mode
+  `exec`) into `function`. The hook snapshots tools in `async_pre_call_hook` and restores
+  them in `async_pre_call_deployment_hook`. Don't reintroduce the old workarounds
+  (stripping `tool_mode` from the catalog, disabling `[features.code_mode]`).
+- Values are double-quoted (yamllint). Textual parsers (`configure-codex.py:responses_models()`,
+  the model-list `sed` in `setup.sh`) must accept quoted and bare values; test both.
+  Quoting once silently broke Codex setup (`no models with 'mode: responses' found`).
+- `secret-filter` deliberately avoids LiteLLM's `hide-secrets` (why: README "Secret
+  guardrail"); don't suggest switching back. New secret patterns need a stable
+  prefix/format, not entropy.
+- After editing, run the `curl` checks in README "PII guardrail" and "Secret guardrail".
 
 ## Version pins
 
-`compose.yml` (Docker image tag) and `scripts/common.sh` (`run_litellm`, native
-fallback) both pin the same LiteLLM version deliberately. If you bump one, bump the
-other and check `common.sh`'s comment for why the native path needs an explicit pin
-(a newer LiteLLM version previously broke native `uv run` resolution via a FastAPI
-incompatibility that doesn't affect the prebuilt Docker image).
+`compose.yaml` (image tag) and `scripts/common.sh:run_litellm` (native) each pin LiteLLM.
+The native pin exists because a newer version broke `uv run` resolution (FastAPI
+incompatibility) without affecting the Docker image.
 
 ## Secrets
 
-`.env` is a real, active credentials file (not a template) — never print, cat, or
-commit its contents. Use `.env.example` as the structural reference instead.
-
-The `LITELLM_API_KEY` export that `setup.sh` appends to a user's shell rc file
-dereferences `.env` at shell startup instead of embedding the key. Keep it that way:
-the credential must live in exactly one file.
+- `.env` holds live credentials: never print, cat, or commit it. Use `.env.example` for
+  its structure.
+- The `LITELLM_API_KEY` export that `setup.sh` adds to shell rc files reads `.env` at
+  shell startup instead of embedding the key. Keep the credential in that one file.
