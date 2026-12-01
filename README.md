@@ -20,6 +20,15 @@ The original upstream work remains under the [MIT License](LICENSE). All modific
 * jq (required by the model catalog helper)
 * At least one agent installed: [Claude Code](https://docs.claude.com/en/docs/claude-code/setup) or [Codex CLI](https://developers.openai.com/codex)
 
+### Windows
+
+**Recommended: WSL2.** Run the setup, the proxy and the agent inside WSL. That works the same as on Linux, and Docker Desktop's WSL integration or Docker installed inside WSL are both fine. Setup writes `~/.claude`, `~/.codex` and `~/.bashrc` inside WSL, so a Claude Code or Codex installed on the Windows side is not configured.
+
+**Native (Git Bash / MINGW64):** `setup.sh` and `scripts/start-proxy.sh` run in Git Bash. `docker compose up -d` works from PowerShell or Git Bash without extra steps.
+
+* If `uv` is not found right after installing it, restart Git Bash or run `export PATH="$HOME/.local/bin:$PATH"`.
+* The `LITELLM_API_KEY` export is written to Git Bash's `~/.bashrc`. An agent started from PowerShell or cmd won't see it, so set it as a Windows user environment variable instead.
+
 ## Setup
 
 ```bash
